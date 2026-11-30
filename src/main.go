@@ -3,6 +3,10 @@
 // host for one ask per process (contract sales-channel-v1.md section 14).
 package main
 
-import "github.com/universaltill/universal-till/sdk/plugin/channel"
+import (
+	"github.com/universaltill/universal-till/sdk/plugin/channel"
 
-func main() { channel.Run(channel.Handlers{}) }
+	"github.com/universaltill/ut-plugin-channel-demo-delivery/src/app"
+)
+
+func main() { channel.Run(app.Handlers()) }

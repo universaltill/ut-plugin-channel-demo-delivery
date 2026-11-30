@@ -1,7 +1,7 @@
 {
   "id": "com.universaltill.channel-demo-delivery",
   "name": "Demo delivery platform",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "A pretend delivery platform for testing Universal Till delivery orders without any real platform account. Every order, store and customer is invented. It runs only in the Universal Till cloud, only for test shops, and is never offered to a shop in production.",
   "test_only": true,
   "author": "Universal Till",
@@ -10,23 +10,75 @@
   "runtime": "wasm",
   "entrypoint": "./bin/plugin.wasm",
   "device_arch": "any",
-  "hosts": ["cloud"],
+  "hosts": [
+    "cloud"
+  ],
   "channel_contract": 1,
-  "permissions": ["net:{account}"],
-  "locales": ["en-US"],
+  "permissions": [
+    "net:{account}"
+  ],
+  "locales": [
+    "en-US"
+  ],
   "channel": {
     "kind": "delivery",
     "account_model": "fixed",
     "hosts": {
-      "live": {"api": "api.demo-delivery.example", "auth": "auth.demo-delivery.example"},
-      "sandbox": {"api": "api.sandbox.demo-delivery.example", "auth": "auth.sandbox.demo-delivery.example"}
+      "live": {
+        "api": "api.demo-delivery.example",
+        "auth": "auth.demo-delivery.example"
+      },
+      "sandbox": {
+        "api": "api.sandbox.demo-delivery.example",
+        "auth": "auth.sandbox.demo-delivery.example"
+      }
     },
     "store_ref": "^[A-Za-z0-9_-]{1,64}$",
     "auth": {
-      "grants": ["client_credentials"],
+      "grants": [
+        "client_credentials"
+      ],
       "token_url": "https://{auth}/oauth2/token",
-      "inject": {"header": "Authorization", "scheme": "Bearer"}
+      "inject": {
+        "header": "Authorization",
+        "scheme": "Bearer"
+      }
     },
-    "capabilities": {"orders": "pull"}
+    "capabilities": {
+      "orders": "pull",
+      "order_status": "push",
+      "service": "push",
+      "prep": "order",
+      "cancel": "push",
+      "order_reject": "push",
+      "modifiers": true,
+      "accept_window_s": 600
+    },
+    "webhooks": {
+      "route": "app",
+      "topics": [
+        "order.placed",
+        "order.status_changed",
+        "order.cancelled",
+        "order.refunded",
+        "menu.upload_result",
+        "store.linked"
+      ],
+      "verify": {
+        "header": "X-Demo-Signature",
+        "alg": "hmac-sha256",
+        "encoding": "hex",
+        "canonical": "{sequence_header} + \" \" + body",
+        "sequence_header": "X-Demo-Sequence",
+        "secret_source": "key_vault"
+      }
+    },
+    "schedules": [
+      {
+        "event": "reconcile",
+        "every_s": 300,
+        "jitter_s": 30
+      }
+    ]
   }
 }
