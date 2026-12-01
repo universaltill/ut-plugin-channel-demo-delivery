@@ -16,8 +16,10 @@ on:
       channel:
         description: "Release channel"
         type: choice
-        options: [stable, beta, alpha]
-        default: stable
+        # test_only build (ut-docs#6988): beta by default; publish.sh refuses
+        # stable for it, so choosing stable fails the publish step.
+        options: [beta, alpha, stable]
+        default: beta
       publish:
         description: "Upload to the marketplace (untick for a dry-run package)"
         type: boolean
@@ -92,7 +94,7 @@ jobs:
           MARKETPLACE_BASE_URL: ${{ vars.MARKETPLACE_BASE_URL }}
           MARKETPLACE_UPLOAD_TOKEN: ${{ secrets.MARKETPLACE_UPLOAD_TOKEN }}
           MARKETPLACE_LISTING_ID: ${{ vars.MARKETPLACE_LISTING_ID }}
-          MARKETPLACE_CHANNEL: ${{ inputs.channel || 'stable' }}
+          MARKETPLACE_CHANNEL: ${{ inputs.channel || 'beta' }}
         run: scripts/publish.sh
 
       # Dev-marketplace convenience: the pipeline is trusted end-to-end, so the

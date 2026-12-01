@@ -39,6 +39,8 @@ jobs:
         run: scripts/validate.sh
       - name: shellcheck
         run: shellcheck scripts/*.sh
+      - name: publish.sh refuses a test_only build for stable (no network)
+        run: scripts/publish.test.sh
       - name: Package (dry run)
         run: scripts/package.sh
 

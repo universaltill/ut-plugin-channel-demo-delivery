@@ -46,7 +46,8 @@ channel host (`hosts: ["cloud"]`); a till lists it and refuses to run it.
 
 `gofmt -l .` (no output), `go vet ./...`, `GOOS=wasip1 GOARCH=wasm go vet ./...`,
 `scripts/build.sh`, `go test ./...`, `scripts/validate.sh`, `scripts/package.sh`,
-`shellcheck scripts/*.sh`, `scripts/check-version-bump.test.sh`. Feature branch;
+`shellcheck scripts/*.sh`, `scripts/check-version-bump.test.sh`,
+`scripts/publish.test.sh`. Feature branch;
 review record in `docs/code-reviews/<date>-<topic>.md`; then merge.
 
 ## Releases
@@ -59,3 +60,5 @@ on merge. **Any PR that changes what ships — `manifest.json`, `README.md`,
 signs the release at approval; the plugin repo holds no signing key. Upload
 runs only when the repo variable `MARKETPLACE_BASE_URL` is set (a `test_only`
 key needs ut-cloud's C0/C1 first).
+Releases go to `beta` by default; `scripts/publish.sh` refuses a
+`test_only` build for `stable` (ut-docs#6988).
