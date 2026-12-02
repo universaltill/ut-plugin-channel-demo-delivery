@@ -110,10 +110,11 @@ func webhook(ev channel.Event) (any, error) {
 		return nil, refuse("bad_envelope")
 	}
 	res := channel.WebhookResult{DedupeID: "evt:" + w.EventID, StoreRef: w.StoreID}
-	// Forwarded only when the host would accept it (RFC 3339, UTC); anything
-	// else is left out rather than failing a genuine webhook.
-	if t, err := time.Parse(time.RFC3339, w.OccurredAt); err == nil && t.Location() == time.UTC && len(w.OccurredAt) <= 40 {
-		res.OccurredAt = w.OccurredAt
+	// Forwarded as RFC 3339 UTC (the form the host accepts); a valid time in
+	// another offset is converted, an unparseable one is left out rather than
+	// failing a genuine webhook.
+	if t, err := time.Parse(time.RFC3339, w.OccurredAt); err == nil && len(w.OccurredAt) <= 40 {
+		res.OccurredAt = t.UTC().Format(time.RFC3339)
 	}
 	switch w.Event {
 	case "order.placed", "order.status_changed", "order.cancelled":

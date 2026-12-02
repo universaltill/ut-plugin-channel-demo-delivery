@@ -158,8 +158,17 @@ func TestWebhookCarriesTheEventTime(t *testing.T) {
 	if w.OccurredAt != t0.Format(time.RFC3339) {
 		t.Fatalf("occurred_at = %q, want %q", w.OccurredAt, t0.Format(time.RFC3339))
 	}
-	// A time the host would refuse (not RFC 3339 UTC) is left out, never forwarded.
-	for _, at := range []string{"yesterday", "2030-01-02T12:00:00+02:00", ""} {
+	// A valid time in another offset is converted to UTC for the host.
+	body := []byte(`{"event_id":"e1","event":"order.placed","store_id":"store-1","order_id":"o1","occurred_at":"2030-01-02T12:00:00+02:00"}`)
+	got, err := r.webhook(t, fakeplatform.Delivery{Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OccurredAt != "2030-01-02T10:00:00Z" {
+		t.Fatalf("+02:00 time forwarded as %q, want 2030-01-02T10:00:00Z", got.OccurredAt)
+	}
+	// An unparseable time is left out, never forwarded.
+	for _, at := range []string{"yesterday", ""} {
 		body := []byte(`{"event_id":"e1","event":"order.placed","store_id":"store-1","order_id":"o1","occurred_at":"` + at + `"}`)
 		got, err := r.webhook(t, fakeplatform.Delivery{Body: body})
 		if err != nil {

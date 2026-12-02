@@ -153,4 +153,20 @@ func TestSuiteCatchesBrokenAdapters(t *testing.T) {
 		})
 		mustFail(t, "menu result", conformance.CheckMenuResult(t, tg))
 	})
+	t.Run("drops_the_event_time", func(t *testing.T) {
+		// Without occurred_at the host cannot bound a replay: an old capture
+		// is taken in again.
+		tg := broken(func(h channel.Handlers) {
+			orig := h[channel.AskWebhook]
+			h[channel.AskWebhook] = func(ev channel.Event) (any, error) {
+				out, err := orig(ev)
+				if r, ok := out.(channel.WebhookResult); ok {
+					r.OccurredAt = ""
+					return r, err
+				}
+				return out, err
+			}
+		})
+		mustFail(t, "stale replay", conformance.CheckStaleReplay(t, tg))
+	})
 }
