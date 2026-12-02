@@ -100,8 +100,10 @@ jobs:
           set -euo pipefail
           # Same inputs a human would pick for a tag release; running on the
           # tag ref is what makes release.yml take its tag-push code path.
+          # beta, never stable: this plugin is test_only and publish.sh
+          # refuses a test_only build for stable (ut-docs#6988).
           for attempt in 1 2 3; do
-            if gh workflow run release.yml --ref "${TAG}" -f channel=stable -f publish=true; then
+            if gh workflow run release.yml --ref "${TAG}" -f channel=beta -f publish=true; then
               echo "Dispatched release.yml on ${TAG}."
               exit 0
             fi
@@ -112,5 +114,5 @@ jobs:
           # will (correctly) see it and do nothing — the recovery is to
           # dispatch release.yml on the tag by hand, not to rerun this job.
           echo "ERROR: tag ${TAG} was pushed but release.yml could not be dispatched on it." >&2
-          echo "Recover with: gh workflow run release.yml --ref ${TAG} -f channel=stable -f publish=true" >&2
+          echo "Recover with: gh workflow run release.yml --ref ${TAG} -f channel=beta -f publish=true" >&2
           exit 1
