@@ -154,9 +154,7 @@ func Run(t *testing.T, tg Target) {
 	for _, form := range []fakeplatform.Form{fakeplatform.FormPrefixed, fakeplatform.FormPlain} {
 		t.Run("signature_good_bad_unknown_store_replayed_identical_401/"+form.String(), func(t *testing.T) { report(t, CheckSignatureAndStore(t, tg, form)) })
 	}
-	t.Run("signature_replay_older_than_dedupe_window", func(t *testing.T) {
-		t.Skip("TODO universal-till SDK (ut-docs#6988 T1 follow-up): channel.WebhookResult has no occurred_at, so the adapter cannot hand the host the event time it drops a stale replay by (ut-cloud channelhost.WebhookResult has the field). Within the window, a replay is pinned by the case above (200, no second effect).")
-	})
+	t.Run("signature_replay_older_than_dedupe_window", func(t *testing.T) { report(t, CheckStaleReplay(t, tg)) })
 	t.Run("mode_separation_tested_not_yet_a_gate", func(t *testing.T) {
 		// Decision 5.6 is not in effect until ADR-0204 is accepted: this case
 		// runs now (the code path exists) but is documented as "tested, not
@@ -253,6 +251,34 @@ func CheckSignatureAndStore(t TB, tg Target, form fakeplatform.Form) []string {
 	}
 	if n := w.Route.Store.Count(TenantTest); n != 1 {
 		v.addf("one order, got %d", n)
+	}
+	return v
+}
+
+// CheckStaleReplay: a captured delivery replayed after the dedupe window has
+// passed is refused with the identical 401 (the platform documents no
+// timestamp in the signature, so the event's own time is the only bound), and
+// changes nothing.
+func CheckStaleReplay(t TB, tg Target) []string {
+	t.Helper()
+	var v violations
+	w := NewWorld(t, tg, fakeplatform.FormPrefixed)
+	w.Sandbox.NewOrder(fakeplatform.OrderSpec{Service: "delivery"})
+	hooks := w.SandboxHooks()
+	if len(hooks) != 1 {
+		return []string{"the platform sent no webhook"}
+	}
+	if a := w.Route.Handle("sandbox", hooks[0]); a.Status != 200 || a.Dup {
+		return []string{fmt.Sprintf("the first delivery must be taken in, got %+v", a)}
+	}
+	accepted := w.Route.Store.Accepted
+	w.Clock.Advance(DedupeWindow + time.Minute)
+	a := w.Route.Handle("sandbox", hooks[0])
+	if a.Status != 401 || a.Body != unauthorizedBody {
+		v.addf("a replay older than the dedupe window must be the identical 401, got %d %q", a.Status, a.Body)
+	}
+	if w.Route.Store.Accepted != accepted {
+		v.addf("a stale replay must have no second effect")
 	}
 	return v
 }

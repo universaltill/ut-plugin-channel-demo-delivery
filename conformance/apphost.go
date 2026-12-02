@@ -114,6 +114,11 @@ func (a *AppRoute) Handle(mode string, d fakeplatform.Delivery) Answer {
 	if err := dec.Decode(&w); err != nil || w.DedupeID == "" || len(w.DedupeID) > 128 {
 		return Answer{Status: http.StatusServiceUnavailable, Reason: "bad_answer"}
 	}
+	if w.OccurredAt != "" {
+		if at, err := time.Parse(time.RFC3339, w.OccurredAt); err != nil || a.Now().Sub(at) > DedupeWindow {
+			return deny("replay")
+		}
+	}
 	if !storeRefPattern.MatchString(w.StoreRef) || !bytes.Contains(d.Body, []byte(w.StoreRef)) {
 		return deny("store_ref")
 	}

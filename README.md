@@ -101,8 +101,8 @@ go test ./...                    # unit tests, fake platform, conformance
 scripts/validate.sh && scripts/package.sh
 ```
 
-The SDK is pinned to universal-till `feat/6988-t1-sdk-fields` (cc058a828);
-re-pin to main after that branch merges.
+The SDK is pinned to the universal-till `main` merge 7f0293635 (T1 + T2
+fields; no `replace` directive).
 
 ## Security
 

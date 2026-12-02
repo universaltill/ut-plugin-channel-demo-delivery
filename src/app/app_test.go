@@ -146,6 +146,31 @@ func TestWebhookIsADoorbellWithTheStoreRef(t *testing.T) {
 	}
 }
 
+// The event's own time rides to the host so it can drop a captured request
+// replayed after the dedupe window (ADR-0215 Decision 5, contract 14.9).
+func TestWebhookCarriesTheEventTime(t *testing.T) {
+	r := newRig(t)
+	r.fp.NewOrder(fakeplatform.OrderSpec{Service: "delivery"})
+	w, err := r.webhook(t, r.hooks[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.OccurredAt != t0.Format(time.RFC3339) {
+		t.Fatalf("occurred_at = %q, want %q", w.OccurredAt, t0.Format(time.RFC3339))
+	}
+	// A time the host would refuse (not RFC 3339 UTC) is left out, never forwarded.
+	for _, at := range []string{"yesterday", "2030-01-02T12:00:00+02:00", ""} {
+		body := []byte(`{"event_id":"e1","event":"order.placed","store_id":"store-1","order_id":"o1","occurred_at":"` + at + `"}`)
+		got, err := r.webhook(t, fakeplatform.Delivery{Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.OccurredAt != "" {
+			t.Fatalf("occurred_at %q forwarded as %q", at, got.OccurredAt)
+		}
+	}
+}
+
 func TestWebhookEvents(t *testing.T) {
 	r := newRig(t)
 	id := r.fp.NewOrder(fakeplatform.OrderSpec{Service: "delivery"})

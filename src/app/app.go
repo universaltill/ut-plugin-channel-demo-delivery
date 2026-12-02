@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/universaltill/universal-till/sdk/plugin/channel"
 )
@@ -82,6 +83,9 @@ type wireEvent struct {
 	OrderID  string `json:"order_id"`
 	RefundID string `json:"refund_id"`
 	UploadID string `json:"upload_id"`
+	// OccurredAt is the platform's own event time; the host drops an event
+	// older than its dedupe window by it (a captured request replayed later).
+	OccurredAt string `json:"occurred_at"`
 }
 
 // webhook parses a webhook the host has already verified (signature over the
@@ -106,6 +110,11 @@ func webhook(ev channel.Event) (any, error) {
 		return nil, refuse("bad_envelope")
 	}
 	res := channel.WebhookResult{DedupeID: "evt:" + w.EventID, StoreRef: w.StoreID}
+	// Forwarded only when the host would accept it (RFC 3339, UTC); anything
+	// else is left out rather than failing a genuine webhook.
+	if t, err := time.Parse(time.RFC3339, w.OccurredAt); err == nil && t.Location() == time.UTC && len(w.OccurredAt) <= 40 {
+		res.OccurredAt = w.OccurredAt
+	}
 	switch w.Event {
 	case "order.placed", "order.status_changed", "order.cancelled":
 		if !okID(w.OrderID) {
