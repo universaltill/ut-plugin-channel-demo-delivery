@@ -164,6 +164,7 @@ func TestControlErrorShapes(t *testing.T) {
 	if code, _ := r.do("GET", "/v1/other", "", testToken); code != 404 {
 		t.Fatalf("unknown route -> %d", code)
 	}
+	// "oversized" is valid JSON padded past 64 KiB: only the body cap can refuse it.
 	for name, body := range map[string]string{
 		"unknown field":   `{"nope":1}`,
 		"wrong type":      `{"scheduled":"yes"}`,
@@ -172,7 +173,7 @@ func TestControlErrorShapes(t *testing.T) {
 		"unknown store":   `{"store":"store-9"}`,
 		"trailing json":   `{} {}`,
 		"not json":        `nope`,
-		"oversized":       `{"note":"` + strings.Repeat("x", 70<<10) + `"}`,
+		"oversized":       `{"store":"store-1"` + strings.Repeat(" ", 70<<10) + `}`,
 		"note too long":   `{"note":"` + strings.Repeat("x", 2001) + `"}`,
 		"bad total + bad": `{"bad_total":1}`,
 	} {

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -180,6 +181,13 @@ func TestRunHandoffTLSAndWebhook(t *testing.T) {
 				resp.Body.Close()
 				t.Fatal("another SNI must fail the handshake")
 			}
+			// The server itself refuses: even a client that skips verification
+			// gets no certificate for another name.
+			sniConn, err := tls.Dial("tcp", r.h.APIAddr, &tls.Config{ServerName: "evil.example", InsecureSkipVerify: true})
+			if err == nil {
+				sniConn.Close()
+				t.Fatal("the server must not present a certificate for another SNI")
+			}
 
 			// Control: auth, trigger, signed webhook at the callback, delivery log.
 			if code, _ := r.control("POST", "/v1/triggers/new_order", `{}`, ""); code != 401 {
@@ -280,5 +288,39 @@ func TestRunFailureAfterBindRemovesHandoffAndFreesPorts(t *testing.T) {
 	}
 	if _, err := os.Stat(cfg.Handoff); !os.IsNotExist(err) {
 		t.Fatal("no handoff file after a failed start")
+	}
+}
+
+// O_EXCL, not only Validate's stat: a file planted between the check and the
+// write is refused and left as it was.
+func TestWriteHandoffNeverOverwrites(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "h.json")
+	if err := os.WriteFile(p, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeHandoff(p, Handoff{ControlToken: "x"}); err == nil {
+		t.Fatal("an existing file must be refused")
+	}
+	if b, _ := os.ReadFile(p); string(b) != "keep" {
+		t.Fatalf("existing file changed: %q", b)
+	}
+}
+
+// The callback client never follows a redirect off the loopback callback.
+func TestCallbackClientDoesNotFollowRedirects(t *testing.T) {
+	other, otherHits := receiver(t, 200)
+	redir := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusFound))
+	t.Cleanup(redir.Close)
+	c, err := callbackClient("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, code := newDeliverer(redir.URL, c, 1).post(fakeplatform.Delivery{Header: http.Header{}, Body: []byte(`{}`)}); status != http.StatusFound || code != "callback_status" {
+		t.Fatalf("redirect -> %d %q", status, code)
+	}
+	select {
+	case <-otherHits:
+		t.Fatal("the redirect target must not be reached")
+	default:
 	}
 }
