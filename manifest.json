@@ -1,7 +1,7 @@
 {
   "id": "com.universaltill.channel-demo-delivery",
   "name": "Demo delivery platform",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A pretend delivery platform for testing Universal Till delivery orders without any real platform account. Every order, store and customer is invented. It runs only in the Universal Till cloud, only for test shops, and is never offered to a shop in production.",
   "test_only": true,
   "author": "Universal Till",

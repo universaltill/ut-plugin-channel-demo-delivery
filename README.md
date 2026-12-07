@@ -72,8 +72,45 @@ modifiers, note), `DuplicateWebhook`, `OutOfOrderEvents`, `CancelAfterAccept`,
 `BadRequestNext` (a bare 400). Signatures in both forms: prefixed
 (`sequence + " " + body`, the manifest's) and plain (`body`).
 
-A standalone binary for the cloud and till end-to-end harness is the next PR
-(ut-docs#6993 PR2).
+### Running it as a process (end-to-end harness)
+
+`cmd/fakeplatform` runs one platform environment as a standalone process, for
+the cloud and till end-to-end harnesses. It is test tooling: it is not part of
+the plugin package and never ships in `plugin.wasm`.
+
+```sh
+go build -o fakeplatform ./cmd/fakeplatform
+./fakeplatform --handoff "$(mktemp -d)/handoff.json" \
+  --callback http://127.0.0.1:8080/hooks/channel/demo-delivery/app/sandbox
+```
+
+- `--mode sandbox|live` (default `sandbox`), `--form prefixed|plain` (the
+  webhook signature form, default the manifest's `prefixed`), `--stores`
+  (default `store-1,store-2`).
+- `--listen` (default `127.0.0.1:0`) serves the API and auth hosts over TLS
+  with a per-run, in-memory certificate valid only for those two `.example`
+  hosts. `--control-listen` serves the plain-HTTP control API. Both, and the
+  `--callback`, must be loopback IP literals; anything else refuses to start.
+- `--handoff` (absolute, must not exist) is where the per-run secrets are
+  written, mode `0600`, and removed on exit: `api_addr`, `control_addr`,
+  `ca_pem` (the certificate to trust), `client_id`, `client_secret`,
+  `webhook_secret` (64 hex characters), `control_token`, the hosts and
+  stores. Secrets never go to stdout or stderr. Stdout is one JSON line,
+  `{"ready":true,"api_addr":...,"control_addr":...,"handoff":...}`.
+- Webhooks are signed and POSTed to `--callback` asynchronously, in order,
+  without retry. `--callback-ca` trusts a PEM file for an `https` callback.
+- Control API: every request needs `Authorization: Bearer <control_token>`.
+  `POST /v1/triggers/{name}` fires a Decision 12 trigger (`new_order`,
+  `duplicate_webhook`, `out_of_order_events`, `cancel_after_accept`,
+  `accept_window`, `expire`, `partner_refund`, `repeat_refund`,
+  `conflict_next`, `rate_limit_next`, `fail_next`, `bad_request_next`,
+  `expire_tokens`, `bad_signature_next`, `wrong_store_next`,
+  `menu_result_next`, `close_store`, `link_store`) with a JSON body of its
+  arguments; `POST /v1/clock/advance {"seconds":N}` moves the platform clock;
+  `GET /v1/orders/{id}`, `GET /v1/stores/{id}` and `GET /v1/deliveries` read
+  state (the delivery log holds ids and result codes only). Responses are
+  `{"data": ..., "error": null}`.
+- SIGINT or SIGTERM shuts it down cleanly.
 
 ## Conformance (ADR-0215 Decision 12)
 

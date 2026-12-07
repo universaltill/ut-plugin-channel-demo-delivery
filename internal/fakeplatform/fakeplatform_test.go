@@ -479,3 +479,17 @@ func TestListOrdersSince(t *testing.T) {
 		t.Fatalf("list since: %d %s (a=%s)", w.Code, w.Body, a)
 	}
 }
+
+// The cloud's partner secret source treats the file bytes as the secret and
+// refuses CR, LF and NUL, so the secret is printable hex text of 32 random
+// bytes (256 bits), never raw bytes.
+func TestWebhookSecretIsHexText(t *testing.T) {
+	a, b := newRig(t, FormPrefixed), newRig(t, FormPrefixed)
+	sa := string(a.s.WebhookSecret())
+	if len(sa) != 64 || strings.Trim(sa, "0123456789abcdef") != "" {
+		t.Fatalf("webhook secret must be 64 lowercase hex chars, got %d chars", len(sa))
+	}
+	if sa == string(b.s.WebhookSecret()) {
+		t.Fatal("webhook secret must differ per run")
+	}
+}
