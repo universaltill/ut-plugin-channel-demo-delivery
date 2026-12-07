@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -45,12 +46,21 @@ type running struct {
 // startRun starts Run on loopback with a recording callback and waits for Ready.
 func startRun(t *testing.T, form string) *running {
 	t.Helper()
+	return startRunWith(t, form, nil)
+}
+
+// startRunWith is startRun with a hook to adjust the Config before Run.
+func startRunWith(t *testing.T, form string, adjust func(*Config)) *running {
+	t.Helper()
 	rcv, ch := receiver(t, 200)
 	r := &running{t: t, out: &syncBuf{}, errb: &syncBuf{}, done: make(chan error, 1), hits: ch}
 	ready := make(chan Handoff, 1)
 	r.cfg = Config{Mode: "sandbox", Form: form, Listen: "127.0.0.1:0", ControlListen: "127.0.0.1:0",
 		Callback: rcv.URL + "/hooks/channel/demo/app/sandbox", Handoff: filepath.Join(t.TempDir(), "handoff.json"),
 		Stores: []string{"store-1", "store-2"}, Ready: ready}
+	if adjust != nil {
+		adjust(&r.cfg)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	t.Cleanup(cancel)
@@ -231,6 +241,11 @@ func TestRunHandoffTLSAndWebhook(t *testing.T) {
 			}
 
 			// Shutdown: Run returns nil, handoff removed, listeners closed, no secret printed.
+			// Drop the client's spare pre-dialled connections first, so shutdown
+			// does not spend its grace on them (TestRunClosesConnectionsLeftAfterGrace
+			// covers that path).
+			c.CloseIdleConnections()
+			http.DefaultClient.CloseIdleConnections()
 			r.stop()
 			if _, err := os.Stat(r.cfg.Handoff); !os.IsNotExist(err) {
 				t.Fatal("the handoff file must be removed on exit")
@@ -240,6 +255,11 @@ func TestRunHandoffTLSAndWebhook(t *testing.T) {
 					conn.Close()
 					t.Fatalf("%s still listening", a)
 				}
+			}
+			// The servers' own error lines (here: the refused SNI handshake) go
+			// through Run's stderr writer, so the secret scan below sees them.
+			if !strings.Contains(r.errb.String(), "TLS handshake error") {
+				t.Fatalf("server error lines must go to Run's stderr writer, got %q", r.errb.String())
 			}
 			all := r.out.String() + r.errb.String()
 			for _, secret := range []string{onDisk.ClientSecret, onDisk.WebhookSecret, onDisk.ControlToken, tok.AccessToken, onDisk.ClientID} {
@@ -315,12 +335,53 @@ func TestCallbackClientDoesNotFollowRedirects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status, code := newDeliverer(redir.URL, c, 1).post(fakeplatform.Delivery{Header: http.Header{}, Body: []byte(`{}`)}); status != http.StatusFound || code != "callback_status" {
+	if status, code := newDeliverer(redir.URL, c, 1).post(context.Background(), fakeplatform.Delivery{Header: http.Header{}, Body: []byte(`{}`)}); status != http.StatusFound || code != "callback_status" {
 		t.Fatalf("redirect -> %d %q", status, code)
 	}
 	select {
 	case <-otherHits:
 		t.Fatal("the redirect target must not be reached")
 	default:
+	}
+}
+
+// TLS validity is checked against the client's wall clock, so the certificate
+// must not follow an injected platform clock: a harness that injects a base
+// time far from now must still complete the handshake.
+func TestRunCertificateUsesWallClock(t *testing.T) {
+	past := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
+	r := startRunWith(t, "prefixed", func(c *Config) { c.Now = func() time.Time { return past } })
+	defer r.stop()
+	resp, err := r.tlsClient().PostForm("https://"+r.h.AuthHost+"/oauth2/token", url.Values{
+		"grant_type": {"client_credentials"}, "client_id": {r.h.ClientID}, "client_secret": {r.h.ClientSecret}})
+	if err != nil {
+		t.Fatalf("handshake with an injected base clock: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("token -> %d", resp.StatusCode)
+	}
+}
+
+// A client that finished the TLS handshake but never sent a request keeps its
+// connection in StateNew, which Shutdown leaves alone for 5 s. Once the grace
+// is spent Run must close what is left, not return with the connection (and
+// its serving goroutine) still alive.
+func TestRunClosesConnectionsLeftAfterGrace(t *testing.T) {
+	old := shutdownGrace
+	shutdownGrace = 100 * time.Millisecond
+	t.Cleanup(func() { shutdownGrace = old })
+	r := startRun(t, "prefixed")
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM([]byte(r.h.CAPEM))
+	conn, err := tls.Dial("tcp", r.h.APIAddr, &tls.Config{ServerName: r.h.APIHost, RootCAs: pool, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	r.stop()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := conn.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("the server must close a connection left after the grace, read: %v", err)
 	}
 }

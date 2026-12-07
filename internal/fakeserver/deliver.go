@@ -4,11 +4,13 @@ package fakeserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/universaltill/ut-plugin-channel-demo-delivery/internal/fakeplatform"
 )
@@ -37,6 +39,9 @@ type deliverer struct {
 	url    string
 	client *http.Client
 	logf   func(format string, args ...any)
+	// ctx aborts posts once stop's grace has run out.
+	ctx   context.Context
+	abort context.CancelFunc
 
 	mu      sync.Mutex
 	q       chan item
@@ -49,7 +54,8 @@ type deliverer struct {
 }
 
 func newDeliverer(url string, client *http.Client, queue int) *deliverer {
-	return &deliverer{url: url, client: client, q: make(chan item, queue),
+	ctx, abort := context.WithCancel(context.Background())
+	return &deliverer{url: url, client: client, q: make(chan item, queue), ctx: ctx, abort: abort,
 		done: make(chan struct{}), meta: map[int]fakeplatform.Event{}, logf: func(string, ...any) {}}
 }
 
@@ -96,7 +102,7 @@ func (d *deliverer) work() {
 		ev := d.meta[it.seq]
 		delete(d.meta, it.seq)
 		d.mu.Unlock()
-		status, code := d.post(it.del)
+		status, code := d.post(d.ctx, it.del)
 		d.mu.Lock()
 		d.recs = append(d.recs, record(it.seq, ev, status, code))
 		d.mu.Unlock()
@@ -106,14 +112,17 @@ func (d *deliverer) work() {
 	}
 }
 
-func (d *deliverer) post(del fakeplatform.Delivery) (int, string) {
-	req, err := http.NewRequest(http.MethodPost, d.url, bytes.NewReader(del.Body))
+func (d *deliverer) post(ctx context.Context, del fakeplatform.Delivery) (int, string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.url, bytes.NewReader(del.Body))
 	if err != nil {
 		return 0, "callback_unreachable"
 	}
 	req.Header = del.Header.Clone()
 	resp, err := d.client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return 0, "shutdown"
+		}
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
 			return 0, "callback_timeout"
@@ -127,8 +136,12 @@ func (d *deliverer) post(del fakeplatform.Delivery) (int, string) {
 	return resp.StatusCode, ""
 }
 
-// stop drains what is queued, then ends the worker.
-func (d *deliverer) stop() {
+// stop lets the worker drain what is queued for at most grace; then it aborts
+// the in-flight post and the rest fail fast as "shutdown", so a hung callback
+// cannot hold shutdown for queue x callbackTimeout. The worker has ended when
+// stop returns (no log line after Run).
+func (d *deliverer) stop(grace time.Duration) {
+	defer d.abort()
 	d.mu.Lock()
 	if !d.closed {
 		d.closed = true
@@ -136,7 +149,15 @@ func (d *deliverer) stop() {
 	}
 	started := d.started
 	d.mu.Unlock()
-	if started {
+	if !started {
+		return
+	}
+	t := time.NewTimer(grace)
+	defer t.Stop()
+	select {
+	case <-d.done:
+	case <-t.C:
+		d.abort()
 		<-d.done
 	}
 }

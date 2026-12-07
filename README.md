@@ -110,7 +110,8 @@ go build -o fakeplatform ./cmd/fakeplatform
   `GET /v1/orders/{id}`, `GET /v1/stores/{id}` and `GET /v1/deliveries` read
   state (the delivery log holds ids and result codes only). Responses are
   `{"data": ..., "error": null}`.
-- SIGINT or SIGTERM shuts it down cleanly.
+- SIGINT or SIGTERM shuts it down cleanly: queued webhooks get up to 5 s
+  to drain, then the rest are recorded with error `shutdown`.
 
 ## Conformance (ADR-0215 Decision 12)
 

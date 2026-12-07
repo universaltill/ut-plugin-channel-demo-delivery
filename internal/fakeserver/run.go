@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -52,8 +53,11 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 const (
 	queueSize       = 256
 	callbackTimeout = 10 * time.Second
-	shutdownGrace   = 5 * time.Second
 )
+
+// shutdownGrace bounds each of: server shutdown, delivery drain (a var so a
+// test can shorten it).
+var shutdownGrace = 5 * time.Second
 
 // callbackClient never uses a proxy and never follows a redirect, so the
 // binary cannot be turned into an outbound request tool.
@@ -138,7 +142,9 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) error {
 		return err
 	}
 	apiHost, authHost := plat.Hosts()
-	cert, caPEM, err := selfSigned([]string{apiHost, authHost}, clk.Now())
+	// Wall clock, not clk: TLS clients check validity against their own
+	// clock, whatever base time a harness injects for the platform.
+	cert, caPEM, err := selfSigned([]string{apiHost, authHost}, time.Now())
 	if err != nil {
 		_ = apiLn.Close()
 		_ = ctlLn.Close()
@@ -170,8 +176,11 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) error {
 		}
 		return nil, errors.New("no certificate for this name")
 	}}
-	apiSrv := &http.Server{Handler: plat, ReadHeaderTimeout: 10 * time.Second}
-	ctlSrv := &http.Server{Handler: control, ReadHeaderTimeout: 10 * time.Second}
+	// The servers' own error lines (bad handshakes, recovered panics) go
+	// through the run's stderr writer, never the process-wide default logger.
+	errLog := log.New(logw, "", 0)
+	apiSrv := &http.Server{Handler: plat, ReadHeaderTimeout: 10 * time.Second, ErrorLog: errLog}
+	ctlSrv := &http.Server{Handler: control, ReadHeaderTimeout: 10 * time.Second, ErrorLog: errLog}
 
 	del.start()
 	errc := make(chan error, 2)
@@ -195,9 +204,15 @@ func Run(ctx context.Context, cfg Config, stdout, stderr io.Writer) error {
 	}
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
-	_ = apiSrv.Shutdown(sctx)
-	_ = ctlSrv.Shutdown(sctx)
-	del.stop()
+	// Shutdown leaves whatever is still open at the deadline (e.g. a
+	// handshaken connection that never sent a request); close it, so no
+	// connection or serving goroutine outlives Run.
+	for _, s := range []*http.Server{apiSrv, ctlSrv} {
+		if s.Shutdown(sctx) != nil {
+			_ = s.Close()
+		}
+	}
+	del.stop(shutdownGrace)
 	logf("shutdown")
 	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 		return errors.New("serve failed")
