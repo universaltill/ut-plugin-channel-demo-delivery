@@ -247,7 +247,9 @@ func New(o Options) (*Server, error) {
 	if _, err := rand.Read(secret); err != nil {
 		return nil, err
 	}
-	s.secret = secret
+	// Hex text, not raw bytes: a partner secret must survive a Key Vault
+	// entry / secret file (no CR, LF or NUL). Entropy is still 256 bits.
+	s.secret = []byte(hex.EncodeToString(secret))
 	s.clientID, s.clientSe = "client-"+random(8), random(24)
 	ids := o.Stores
 	if len(ids) == 0 {
